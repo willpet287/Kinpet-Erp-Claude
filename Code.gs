@@ -66,8 +66,7 @@ function login(ma, pin) {
   const r = vals(S.QL).find(x => String(x[0]).toLowerCase() === ma && x[2] === hash_(ma, pin) && x[4] === true);
   if (!r) { c.put(k, String((+c.get(k) || 0) + 1), 600); throw new Error('Sai tài khoản hoặc mã PIN.'); }
   c.remove(k);
-  const authVer = PropertiesService.getScriptProperties().getProperty('AUTH_VER_' + r[0]) || '0';
-  const user = { ma: r[0], ten: r[1], role: r[3], perm: permOf_(r[3], r[5]), authVer }, token = Utilities.getUuid(), sid = Utilities.getUuid(), now = new Date();
+  const user = { ma: r[0], ten: r[1], role: r[3], perm: permOf_(r[3], r[5]) }, token = Utilities.getUuid(), sid = Utilities.getUuid(), now = new Date();
   const lock = LockService.getScriptLock(); lock.waitLock(10000);
   try { const ps = psSh_(); ps.appendRow([sid, r[0], r[1], r[3], now, now]); user.row = ps.getLastRow(); } finally { lock.releaseLock(); }
   user.sid = sid;
@@ -76,73 +75,21 @@ function login(ma, pin) {
   return { token, user };
 }
 function auth_(t, owner) {
-  const token = String(t || '');
-  if (!/^[a-f0-9-]{36}$/i.test(token)) throw new Error('HET_PHIEN');
-  const cache = CacheService.getScriptCache(), key = 'ss_' + token, v = cache.get(key);
+  const v = CacheService.getScriptCache().get('ss_' + t);
   if (!v) throw new Error('HET_PHIEN');
-  const u = JSON.parse(v);
-  const account = vals(S.QL).find(r => String(r[0]).toLowerCase() === String(u.ma).toLowerCase());
-  if (!account || account[4] !== true) {
-    cache.remove(key);
-    throw new Error('HET_PHIEN');
-  }
-  const authVer = PropertiesService.getScriptProperties().getProperty('AUTH_VER_' + account[0]) || '0';
-  if (String(u.authVer || '0') !== authVer) {
-    cache.remove(key);
-    throw new Error('HET_PHIEN');
-  }
-  // Always use the current account role and permissions, never stale values from an old session.
-  u.ma = account[0]; u.ten = account[1]; u.role = account[3];
-  u.perm = permOf_(account[3], account[5]); u.authVer = authVer;
-  cache.put(key, JSON.stringify(u), 21600);
-  touch_(u);
+  const u = JSON.parse(v); touch_(u);
+  const pm = CacheService.getScriptCache().get('perm_' + u.ma); if (pm) { try { u.perm = JSON.parse(pm); } catch (e) {} }
   if (owner && u.role !== 'chu') throw new Error('Chỉ chủ cửa hàng được thực hiện thao tác này.');
   return u;
 }
 function getRate_() { const r = vals(S.CH).find(x => x[0] === 'TyLeTia'); return r ? +r[1] : 0.7; }
-
-const MOBILE_NAV_DEFAULT_ = ['db','crm','nhap','ban','hh','xc','nv','fn','bc','io','ql'];
-function getMobileNavPrefs(t) {
-  const u = auth_(t), key = 'MOBILE_NAV_' + String(u.ma).toLowerCase();
-  const raw = PropertiesService.getScriptProperties().getProperty(key);
-  if (!raw) return { order: MOBILE_NAV_DEFAULT_.slice(), primary: ['db','ban','hh','bc'], saved: false };
-  try {
-    const p = JSON.parse(raw);
-    const allowed = MOBILE_NAV_DEFAULT_;
-    const order = Array.isArray(p.order) ? p.order.filter((x,i,a) => allowed.indexOf(x)>=0 && a.indexOf(x)===i) : [];
-    allowed.forEach(x => { if (order.indexOf(x)<0) order.push(x); });
-    const primary = Array.isArray(p.primary) ? p.primary.filter((x,i,a) => order.indexOf(x)>=0 && a.indexOf(x)===i).slice(0,4) : ['db','ban','hh','bc'];
-    return { order, primary, saved: true };
-  } catch (e) {
-    return { order: MOBILE_NAV_DEFAULT_.slice(), primary: ['db','ban','hh','bc'], saved: false };
-  }
-}
-function saveMobileNavPrefs(t, prefs) {
-  const u = auth_(t);
-  if (!prefs || typeof prefs !== 'object') throw new Error('Cấu hình menu không hợp lệ.');
-  const allowed = MOBILE_NAV_DEFAULT_;
-  const order = Array.isArray(prefs.order) ? prefs.order.filter((x,i,a) => allowed.indexOf(x)>=0 && a.indexOf(x)===i) : [];
-  allowed.forEach(x => { if (order.indexOf(x)<0) order.push(x); });
-  const primary = Array.isArray(prefs.primary) ? prefs.primary.filter((x,i,a) => order.indexOf(x)>=0 && a.indexOf(x)===i).slice(0,4) : [];
-  const value = JSON.stringify({ order, primary });
-  PropertiesService.getScriptProperties().setProperty('MOBILE_NAV_' + String(u.ma).toLowerCase(), value);
-  return { order, primary, saved: true };
-}
-
 function boot(t) { return { user: auth_(t) }; }
 
 /* ---------- Dữ liệu Dashboard, CRM & Finance tổng hợp từ dữ liệu thực ---------- */
 function getDashboard(t, thang) {
-  const u = authP_(t, 'db'), can = tab => u.role === 'chu' || (u.perm || []).indexOf(tab) >= 0;
-  const showCrm = can('crm');
-  const showService = can('nhap') || can('bc') || can('fn');
-  const showSales = can('ban') || can('fn');
-  const readService = showService || showCrm, readSales = showSales || showCrm;
-  const showStock = can('hh');
-  const gdRows = readService ? rows_(thang) : [];
-  const banRows = readSales ? banSh_().getDataRange().getValues().slice(1).filter(r => ym(r[3]) === thang) : [];
-  const banInfo = showSales ? ban_(thang) : { soDon: 0, tong: 0, tra: 0, con: 0, pt: {}, no: [], sp: [] };
+  auth_(t);
   // 1. Doanh số dịch vụ (từ sheet GiaoDich)
+  const gdRows = rows_(thang);
   let dvRev = 0, dvCompleted = 0;
   const dvByType = { 'Tắm': 0, 'Cạo': 0, 'Tỉa': 0 };
   gdRows.forEach(r => {
@@ -153,8 +100,11 @@ function getDashboard(t, thang) {
   });
 
   // 2. Doanh số bán hàng & Công nợ (từ sheet BanHang)
-  // 3. Tồn kho hiện tại (chỉ đọc khi có quyền kho)
-  const hhRows = showStock ? hhSh_().getDataRange().getValues().slice(1).filter(r => r[1]) : [];
+  const banInfo = ban_(thang); // { soDon, tong, tra, con, pt, no, sp }
+  const banRows = banSh_().getDataRange().getValues().slice(1).filter(r => ym(r[3]) === thang);
+
+  // 3. Tồn kho hiện tại (từ sheet HangHoa)
+  const hhRows = hhSh_().getDataRange().getValues().slice(1).filter(r => r[1]);
   let invValue = 0, invRetailValue = 0, invTotalQty = 0;
   const lowStock = [], outStock = [];
   hhRows.forEach(r => {
@@ -188,11 +138,11 @@ function getDashboard(t, thang) {
     if (day > c.lastDay) c.lastDay = day;
   };
 
-  if (showCrm) gdRows.forEach(r => {
+  gdRows.forEach(r => {
     const val = +r.tien || 0;
     addCust(r.khach, '', 'dv', val, val, r.ngay);
   });
-  if (showCrm) banRows.forEach(r => {
+  banRows.forEach(r => {
     let tt = 0;
     itemsOf_(r).forEach(x => { tt += (+x.sl || 0) * (+x.dg || 0); });
     const kt = +r[10] || 0;
@@ -202,7 +152,7 @@ function getDashboard(t, thang) {
 
   // 5. Giao dịch gần đây trong tháng (hợp nhất Dịch vụ + Bán hàng)
   const recent = [];
-  if (showService) gdRows.forEach(r => {
+  gdRows.forEach(r => {
     if (!r.dv && !r.tien) return;
     recent.push({
       loai: 'Dịch vụ',
@@ -215,7 +165,7 @@ function getDashboard(t, thang) {
       trangThai: Object.keys(r.chia).length ? 'Hoàn thành' : 'Thiếu thông tin'
     });
   });
-  if (showSales) banRows.forEach(r => {
+  banRows.forEach(r => {
     const items = itemsOf_(r);
     let tt = 0;
     items.forEach(x => { tt += (+x.sl || 0) * (+x.dg || 0); });
@@ -236,39 +186,39 @@ function getDashboard(t, thang) {
 
   return {
     kpi: {
-      totalRevenue: (showService ? dvRev : 0) + (showSales ? banInfo.tong : 0),
-      serviceRevenue: showService ? dvRev : 0,
-      salesRevenue: showSales ? banInfo.tong : 0,
-      totalCollected: (showService ? dvRev : 0) + (showSales ? banInfo.tra : 0),
-      salesCollected: showSales ? banInfo.tra : 0,
-      salesDebt: showSales ? banInfo.con : 0,
-      inventoryValue: showStock ? invValue : 0,
-      inventoryRetailValue: showStock ? invRetailValue : 0,
-      totalProducts: showStock ? hhRows.length : 0,
-      totalStockQty: showStock ? invTotalQty : 0,
-      serviceOrders: showService ? gdRows.filter(r => r.dv || r.tien).length : 0,
-      salesOrders: showSales ? banInfo.soDon : 0
+      totalRevenue: dvRev + banInfo.tong,
+      serviceRevenue: dvRev,
+      salesRevenue: banInfo.tong,
+      totalCollected: dvRev + banInfo.tra, // Dịch vụ thu đủ + tiền khách đã trả đơn bán hàng
+      salesCollected: banInfo.tra,
+      salesDebt: banInfo.con,
+      inventoryValue: invValue,
+      inventoryRetailValue: invRetailValue,
+      totalProducts: hhRows.length,
+      totalStockQty: invTotalQty,
+      serviceOrders: gdRows.filter(r => r.dv || r.tien).length,
+      salesOrders: banInfo.soDon
     },
     breakdown: {
-      dvByType: showService ? dvByType : {},
-      salesByMethod: showSales ? banInfo.pt : {},
-      topProducts: showSales ? banInfo.sp.slice(0, 5) : []
+      dvByType,
+      salesByMethod: banInfo.pt,
+      topProducts: banInfo.sp.slice(0, 5)
     },
     inventory: {
-      totalSku: showStock ? hhRows.length : 0,
-      totalQty: showStock ? invTotalQty : 0,
-      outCount: showStock ? outStock.length : 0,
-      lowCount: showStock ? lowStock.length : 0,
-      alerts: showStock ? outStock.concat(lowStock).slice(0, 8) : []
+      totalSku: hhRows.length,
+      totalQty: invTotalQty,
+      outCount: outStock.length,
+      lowCount: lowStock.length,
+      alerts: outStock.concat(lowStock).slice(0, 8)
     },
     crm: {
-      totalCustomers: showCrm ? customers.length : 0,
-      repeatCustomers: showCrm ? customers.filter(c => (c.dvCount + c.banCount) > 1).length : 0,
-      debtCustomers: showCrm ? customers.filter(c => c.debt > 0).length : 0,
-      list: showCrm ? customers : []
+      totalCustomers: customers.length,
+      repeatCustomers: customers.filter(c => (c.dvCount + c.banCount) > 1).length,
+      debtCustomers: customers.filter(c => c.debt > 0).length,
+      list: customers
     },
     finance: {
-      ban: showSales ? banInfo : { soDon: 0, tong: 0, tra: 0, con: 0, pt: {}, no: [], sp: [] }
+      ban: banInfo
     },
     recent: recent.slice(0, 10)
   };
@@ -276,22 +226,16 @@ function getDashboard(t, thang) {
 
 /* ---------- Dữ liệu một tháng ---------- */
 function getMonth(t, thang) {
-  const u = auth_(t), can = tab => u.role === 'chu' || (u.perm || []).indexOf(tab) >= 0;
-  const canStaff = can('nv') || can('nhap') || can('xc');
-  let st = canStaff ? vals(S.NV).filter(r => ym(r[0]) === thang) : [];
-  if (!st.length && (can('nv') || can('nhap'))) {
-    const all = vals(S.NV), prev = all.map(r => ym(r[0])).filter(x => x < thang).sort().pop();
+  auth_(t);
+  let all = vals(S.NV), st = all.filter(r => ym(r[0]) === thang);
+  if (!st.length) {
+    const prev = all.map(r => ym(r[0])).filter(x => x < thang).sort().pop();
     if (prev) {
       st = all.filter(r => ym(r[0]) === prev).map(r => [thang, r[1], r[2], r[3], r[4], 0]);
-      const sh = db(S.NV); sh.getRange(sh.getLastRow() + 1, 1, st.length, 6).setValues(st);
+      const s = db(S.NV); s.getRange(s.getLastRow() + 1, 1, st.length, 6).setValues(st);
     }
   }
-  return {
-    staff: canStaff ? st.map(r => ({ ten: r[1], tia: r[2] === true, mau: r[3], heso: can('nv') ? (+r[4] || 0) : 0, ung: can('nv') ? (+r[5] || 0) : 0 })) : [],
-    rows: can('nhap') ? rows_(thang) : [],
-    xc: can('xc') ? xc_(thang) : { ca: [], gan: {} },
-    rate: can('nhap') ? getRate_() : 0
-  };
+  return { staff: st.map(r => ({ ten: r[1], tia: r[2] === true, mau: r[3], heso: +r[4] || 0, ung: +r[5] || 0 })), rows: rows_(thang), xc: xc_(thang), rate: getRate_() };
 }
 function rows_(thang) {
   return vals(S.GD).filter(r => ym(r[3]) === thang).map(r => ({
@@ -380,10 +324,7 @@ function saveRows(t, thang, list) {
     list.forEach(e => {
       try {
         const p = prep_(e, rate);
-        if (e.id && idx[e.id]) {
-          if (ym(d[idx[e.id] - 1][3]) !== thang) throw new Error('Không thể sửa đơn ngoài tháng đang chọn.');
-          gd.getRange(idx[e.id], 4, 1, 9).setValues([[thang].concat(p.body)]); out.push({ id: e.id, chia: p.chia }); updL.push(dsc_(e));
-        }
+        if (e.id && idx[e.id]) { gd.getRange(idx[e.id], 4, 1, 9).setValues([[thang].concat(p.body)]); out.push({ id: e.id, chia: p.chia }); updL.push(dsc_(e)); }
         else { const id = Utilities.getUuid(); news.push([id, new Date(), u.ma, thang].concat(p.body)); out.push({ id, chia: p.chia }); addL.push(dsc_(e)); }
       } catch (x) { out.push({ error: x.message }); }
     });
@@ -465,13 +406,11 @@ function exportSheet(t, thang) {
   sh.setFrozenRows(4); sh.setFrozenColumns(3);
   return ss.getUrl();
 }
-function deleteEntry(t, id, thang) { const r = deleteEntry0_(t, id, thang); bump_(auth_(t)); return r; }
-function deleteEntry0_(t, id, thang) {
+function deleteEntry(t, id) { const r = deleteEntry0_(t, id); bump_(auth_(t)); return r; }
+function deleteEntry0_(t, id) {
   const u = authP_(t, 'nhap');
-  if (!/^\d{4}-\d{2}$/.test(String(thang || ''))) throw new Error('Tháng không hợp lệ.');
   const gd = db(S.GD), d = gd.getDataRange().getValues();
   for (let i = 1; i < d.length; i++) if (d[i][0] === id) {
-    if (ym(d[i][3]) !== thang) throw new Error('Không thể xóa đơn ngoài tháng đang chọn.');
     logAct_(u, 'Xóa đơn', '[T' + ym(d[i][3]) + '] Ngày ' + d[i][4] + ' · ' + d[i][6] + ' · ' + fm_(d[i][9]) + (d[i][5] ? ' · khách: ' + d[i][5] : ''));
     gd.deleteRow(i + 1); return true;
   }
@@ -509,9 +448,7 @@ function getXCPublic(t) {
 }
 function setXCPublic(t, on) {
   logAct_(auth_(t, true), 'Công khai', (on ? 'Bật' : 'Tắt') + ' công khai bảng xếp ca');
-  const wasOn = cfgGet_('XCPublic') === true;
-  if (on && (!wasOn || !cfgGet_('XCToken'))) cfgSet_('XCToken', Utilities.getUuid().replace(/-/g, ''));
-  if (!on) cfgSet_('XCToken', '');
+  if (!cfgGet_('XCToken')) cfgSet_('XCToken', Utilities.getUuid().replace(/-/g, ''));
   cfgSet_('XCPublic', !!on);
   return getXCPublic(t);
 }
@@ -538,19 +475,14 @@ function pub_(key) {
 const link_ = (loai, thang, tok) => ScriptApp.getService().getUrl() + '?loai=' + loai + '&thang=' + thang + '&k=' + tok;
 function pubOut_(loai, thang) { const p = pub_(loai + ':' + thang); return { on: p.on, url: p.token ? link_(loai, thang, p.token) : '' }; }
 function report(t, thang) {
-  const u = authP_(t, 'bc|fn');
-  const can = tab => u.role === 'chu' || (u.perm || []).indexOf(tab) >= 0;
-  const emptyBan = { soDon: 0, tong: 0, tra: 0, con: 0, pt: {}, no: [], sp: [] };
-  return { bc: bc_(thang), ban: (can('ban') || can('fn')) ? ban_(thang) : emptyBan, pub: { bc: pubOut_('bc', thang) } };
+  authP_(t, 'bc|fn');
+  return { bc: bc_(thang), ban: ban_(thang), pub: { bc: pubOut_('bc', thang) } };
 }
 function setPublish(t, loai, thang, on, renew) {
   logAct_(auth_(t, true), 'Công khai', (on ? (renew ? 'Tạo link mới ' : 'Bật ') : 'Tắt ') + 'công khai báo cáo doanh số tháng ' + thang);
   const key = loai + ':' + thang, s = db(S.CK), d = s.getDataRange().getValues();
-  let i = d.findIndex((r, n) => n > 0 && String(r[0]) === key);
-  const wasOn = i >= 0 && d[i][1] === true;
-  let tok = i >= 0 ? String(d[i][2] || '') : '';
-  if (!on) tok = '';
-  else if (!tok || renew || !wasOn) tok = Utilities.getUuid().replace(/-/g, '');
+  let i = d.findIndex((r, n) => n > 0 && String(r[0]) === key), tok = i >= 0 ? d[i][2] : '';
+  if (!tok || renew) tok = Utilities.getUuid().replace(/-/g, '');
   if (i < 0) { i = d.length; s.getRange(i + 1, 1).setNumberFormat('@'); }
   s.getRange(i + 1, 1, 1, 3).setValues([[key, !!on, tok]]);
   return true;
@@ -594,9 +526,7 @@ function saveManager(t, s) {
     if (perm) sh.getRange(i + 1, 6).setValue(JSON.stringify(perm));
   }
   const raw = perm ? JSON.stringify(perm) : (i >= 0 ? d[i][5] : '');
-  const props = PropertiesService.getScriptProperties();
-  props.setProperty('AUTH_VER_' + ma, String((+props.getProperty('AUTH_VER_' + ma) || 0) + 1));
-  CacheService.getScriptCache().remove('perm_' + ma);
+  CacheService.getScriptCache().put('perm_' + ma, JSON.stringify(permOf_(role, raw)), 21600);
   return true;
 }
 function setRate(t, rate) {
@@ -694,17 +624,14 @@ function ping(t, thang, me, since) {
 const hhSh_ = () => { const sh = shEnsure_('HangHoa', ['ID', 'Ten', 'PhanLoai', 'GiaNhap', 'GiaBan', 'TonKho', 'SKU', 'HinhAnh']); if (sh.getLastColumn() < 8) sh.getRange(1, 7, 1, 2).setValues([['SKU', 'HinhAnh']]); return sh; };
 const banSh_ = () => { const sh = shEnsure_('BanHang', ['ID', 'ThoiGian', 'NguoiNhap', 'Thang', 'Ngay', 'KhachHang', 'SanPham', 'SoLuong', 'DonGia', 'PTTT', 'KhachTra', 'GhiChu', 'SDT', 'Items'], 'D'); if (sh.getLastColumn() < 14) sh.getRange(1, 13, 1, 2).setValues([['SDT', 'Items']]); return sh; };
 const nn_ = v => (v === '' || v === null || v === undefined || isNaN(+v)) ? '' : +v;
-function upsert_(sh, list, part, pre, from, guard) {
+function upsert_(sh, list, part, pre, from) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     const d = sh.getDataRange().getValues(), idx = {}, ids = [], news = [];
     d.forEach((r, n) => { if (n > 0) idx[r[0]] = n + 1; });
     list.forEach(e => {
       const p = part(e);
-      if (e.id && idx[e.id]) {
-        if (guard && !guard(d[idx[e.id] - 1], e)) throw new Error('Không thể sửa bản ghi ngoài phạm vi được phép.');
-        sh.getRange(idx[e.id], from, 1, p.length).setValues([p]); ids.push(e.id);
-      }
+      if (e.id && idx[e.id]) { sh.getRange(idx[e.id], from, 1, p.length).setValues([p]); ids.push(e.id); }
       else { const id = Utilities.getUuid(); news.push(pre(id).concat(p)); ids.push(id); }
     });
     if (news.length) sh.getRange(sh.getLastRow() + 1, 1, news.length, news[0].length).setValues(news);
@@ -751,7 +678,7 @@ function banSave(t, thang, list) {
     const it = norm(e), q = it.reduce((a, x) => a + (+x.sl || 0), 0);
     return [thang, n, String(e.khach || ''), it.length === 1 ? it[0].sp : (it.length ? 'Nhiều sản phẩm' : ''), q || '', '',
       ['Tiền mặt', 'Chuyển khoản'].indexOf(e.pt) >= 0 ? e.pt : '', nn_(e.tra), String(e.ghichu || ''), String(e.sdt || '').replace(/\D/g, ''), JSON.stringify(it)];
-  }, id => [id, new Date(), u.ma], 4, r => ym(r[3]) === thang);
+  }, id => [id, new Date(), u.ma], 4);
   const dl = {}, add = (n, q) => { const k = String(n || '').trim().toLowerCase(); if (k && q) dl[k] = (dl[k] || 0) + q; };
   list.forEach(e => { ((e.id && old[e.id]) || []).forEach(x => add(x.sp, -(+x.sl || 0))); norm(e).forEach(x => add(x.sp, +x.sl || 0)); });
   adjustStock_(dl);
@@ -767,12 +694,11 @@ function adjustStock_(deltas) {
     if (ch) sh.getRange(2, 6, d.length - 1, 1).setValues(d.slice(1).map(r => [r[5]]));
   } finally { lock.releaseLock(); }
 }
-function banDel(t, id, thang) {
+function banDel(t, id) {
   const u = authP_(t, 'ban'), sh = banSh_(), r = sh.getDataRange().getValues().find(x => x[0] === id);
-  if (!r || !/^\d{4}-\d{2}$/.test(String(thang || '')) || ym(r[3]) !== thang) throw new Error('Không tìm thấy đơn trong tháng đang chọn.');
   delRow_(sh, id);
   if (r) { const dl = {}; itemsOf_(r).forEach(x => { const k = String(x.sp || '').trim().toLowerCase(); if (k) dl[k] = (dl[k] || 0) - (+x.sl || 0); }); adjustStock_(dl); }
-  logAct_(u, 'Bán hàng', 'Xóa đơn bán hàng của khách: ' + (r[5] || 'khách lẻ')); return true;
+  logAct_(u, 'Bán hàng', 'Xóa đơn bán hàng của khách: ' + (r ? (r[5] || 'khách lẻ') : id)); return true;
 }
 function ban_(thang) {
   const rows = banSh_().getDataRange().getValues().slice(1).filter(r => ym(r[3]) === thang);
