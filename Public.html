@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="vi"><head><base target="_top"><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:#f4f6f8;color:#202124}
+.top{background:#1a73e8;color:#fff;padding:12px 14px}.top h2{margin:0;font-size:18px}.top small{opacity:.85}
+.msg{padding:14px;color:#d93025}
+.wrap{overflow:auto;-webkit-overflow-scrolling:touch;max-height:calc(100vh - 64px);background:#fff}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:14px}
+th,td{border-right:1px solid #e0e0e0;border-bottom:1px solid #e0e0e0;padding:4px 6px;vertical-align:top;background:#fff}
+th{background:#e8eaed;font-weight:normal;text-align:center;position:sticky;top:0;z-index:3}
+tr.h1 th{height:30px}tr.h2 th{top:30px}th.cs{background:#1a73e8;color:#fff;font-weight:bold}
+td.d1,th.d1{position:sticky;left:0;z-index:4;min-width:72px}td.d2,th.d2{position:sticky;left:72px;z-index:4;min-width:44px}
+td.d1,td.d2{z-index:2}
+.sat{background:#c8e6c9!important}.sun{background:#bbdefb!important}tr.today td{outline:2px solid #ff9800;outline-offset:-2px}
+.chip{display:inline-block;padding:1px 8px;border-radius:10px;margin:1px;font-size:13px}
+@media(max-width:600px){table{font-size:12px}.chip{font-size:12px;padding:1px 6px}td.d1,th.d1{min-width:60px}td.d2,th.d2{left:60px;min-width:36px}.top h2{font-size:16px}}
+</style></head><body>
+<div class="top"><h2 id="t">Lịch làm việc</h2><small id="u">Đang tải...</small></div>
+<div id="m" class="msg"></div><div class="wrap"><table id="tb"></table></div>
+<script>
+const K=<?!= JSON.stringify(k) ?>;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hrs=c=>{const f=t=>{const a=String(t).split(':').map(Number);return a[0]+(a[1]||0)/60},d=f(c.e)-f(c.s);return d>0?Math.round(d*100)/100:0};
+function render(d){$('m').textContent='';
+  const X=d.xc||{ca:[],gan:{}},y=+d.thang.slice(0,4),m=+d.thang.slice(5),n=new Date(y,m,0).getDate(),col={},g=[],WD=['Chủ Nhật','Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu','Thứ Bảy'];
+  d.staff.forEach(s=>col[s.ten]=s.mau);$('t').textContent='Xếp ca làm Tháng '+m+' Năm '+y;
+  const now=new Date(),today=(now.getFullYear()===y&&now.getMonth()+1===m)?now.getDate():0;
+  X.ca.forEach(c=>{if(g.length&&g[g.length-1].co===c.co)g[g.length-1].n++;else g.push({co:c.co,n:1})});
+  let h='<tr class="h1"><th class="d1" rowspan="2">Thứ</th><th class="d2" rowspan="2">Ngày \\ Ca</th>'+g.map(x=>`<th class="cs" colspan="${x.n}">${esc(x.co)}</th>`).join('')+'</tr><tr class="h2">'+
+    X.ca.map(c=>`<th>${esc(c.s)}-${esc(c.e)}<br><small>(${hrs(c)}h)</small></th>`).join('')+'</tr>';
+  for(let i=1;i<=n;i++){const w=new Date(y,m-1,i).getDay(),cl=w===6?'sat':w===0?'sun':'';
+    h+=`<tr class="${i===today?'today':''}"><td class="d1 ${cl}">${WD[w]}</td><td class="d2 ${cl}">${String(i).padStart(2,'0')}</td>`+
+      X.ca.map(c=>`<td>${(((X.gan[i]||{})[c.id])||[]).filter(nm=>col[nm]).map(nm=>`<span class="chip" style="background:${esc(col[nm])}">${esc(nm)}</span>`).join('')}</td>`).join('')+'</tr>'}
+  $('tb').innerHTML=h;$('u').textContent='Cập nhật lúc '+now.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'});
+  if(today&&!window.sc){const r=document.querySelector('tr.today');if(r){r.scrollIntoView({block:'center'});window.sc=1}}}
+function load(){google.script.run.withSuccessHandler(render).withFailureHandler(e=>{$('m').textContent=e.message;$('tb').innerHTML=''}).getPublicXC(K)}
+load();setInterval(load,20000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+</script></body></html>
